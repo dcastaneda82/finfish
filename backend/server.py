@@ -6,11 +6,11 @@ Orchestrates data ingestion, MiroFish simulation, and Claude synthesis
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 import threading
+import traceback
 import json
 import os
 import time
-import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime
 
 # Load .env file if present
 def _load_env():
@@ -32,7 +32,8 @@ from db import init_db, get_db
 app = Flask(__name__)
 CORS(app)
 
-# Global state for simulation tracking
+# Global state for simulation tracking — guarded by _state_lock
+_state_lock = threading.Lock()
 simulation_state = {
     "status": "idle",  # idle | fetching | compiling | simulating | synthesizing | complete | error
     "progress": 0,
@@ -42,25 +43,66 @@ simulation_state = {
     "agent_count": 0,
     "simulation_id": None
 }
+SIMULATION_TIMEOUT = 600  # seconds — auto-reset if stuck longer than this
+
+
+def _start_watchdog():
+    """Background thread: auto-reset simulation state if it hangs too long."""
+    def watcher():
+        while True:
+            time.sleep(30)
+            with _state_lock:
+                status = simulation_state["status"]
+                started = simulation_state.get("started_at")
+                if status in ("fetching", "compiling", "simulating", "synthesizing"):
+                    if started:
+                        try:
+                            elapsed = (datetime.utcnow() - datetime.fromisoformat(started)).total_seconds()
+                            if elapsed > SIMULATION_TIMEOUT:
+                                simulation_state.update({
+                                    "status": "error",
+                                    "progress": 0,
+                                    "message": "Simulation timed out — please try again",
+                                })
+                                print("[FinFish WATCHDOG] Simulation timed out, state reset")
+                        except Exception:
+                            pass
+    threading.Thread(target=watcher, daemon=True, name="watchdog").start()
+
+
+_start_watchdog()
 
 pipeline = DataPipeline()
 mirofish = MiroFishClient()
-synthesis = SynthesisEngine()
+synthesis_engine = SynthesisEngine()
+
+
+def _update_state(**kwargs):
+    """Thread-safe simulation_state update."""
+    with _state_lock:
+        simulation_state.update(kwargs)
+
+
+def _read_state() -> dict:
+    """Thread-safe snapshot of simulation_state."""
+    with _state_lock:
+        return dict(simulation_state)
+
 
 def run_full_simulation(targets: list, horizons: list, sim_id: str):
     """Full pipeline: data → seed → simulate → synthesize → store"""
-    global simulation_state
-    db = get_db()
-
     try:
         # Phase 1: Data Fetching
-        simulation_state.update({"status": "fetching", "progress": 5, "message": "Pulling live market, macro & sentiment data..."})
+        def _progress(step, msg):
+            _update_state(status="fetching", progress=5, message=msg)
+
+        _update_state(status="fetching", progress=5, message="Pulling live market, macro & sentiment data...")
         world_data = pipeline.fetch_all(targets)
 
         # Phase 2: Seed Compilation
-        simulation_state.update({"status": "compiling", "progress": 25, "message": "Compiling World State Brief for MiroFish..."})
+        _update_state(status="compiling", progress=25, message="Compiling World State Brief for MiroFish...")
         seed_doc = pipeline.compile_seed(world_data, targets, horizons)
-        
+
         # Save seed doc — dynamic path, works on Windows and Linux
         sim_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "simulations")
         os.makedirs(sim_dir, exist_ok=True)
@@ -69,66 +111,65 @@ def run_full_simulation(targets: list, horizons: list, sim_id: str):
             f.write(seed_doc)
 
         # Phase 3: MiroFish Simulation
-        simulation_state.update({"status": "simulating", "progress": 40, "message": "Launching MiroFish swarm simulation...", "agent_count": 0})
+        # simulation_state passed directly; mirofish makes single-key writes (atomic in CPython)
+        # while this thread is the sole writer during the simulation phase.
+        _update_state(status="simulating", progress=40, message="Launching MiroFish swarm simulation...", agent_count=0)
         sim_result = mirofish.run_simulation(seed_doc, targets, horizons, sim_id, simulation_state)
 
         # Phase 4: Claude Synthesis
-        simulation_state.update({"status": "synthesizing", "progress": 80, "message": "Synthesizing simulation results into recommendations..."})
-        recommendations = synthesis.synthesize(sim_result, world_data, targets, horizons)
+        _update_state(status="synthesizing", progress=80, message="Synthesizing simulation results into recommendations...")
+        recommendations = synthesis_engine.synthesize(sim_result, world_data, targets, horizons)
 
         # Phase 5: Store Results
         timestamp = datetime.utcnow().isoformat()
-        db.execute("""
-            INSERT INTO simulations (id, timestamp, seed_doc, sim_result, recommendations, targets, horizons, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            sim_id, timestamp, seed_doc,
-            json.dumps(sim_result), json.dumps(recommendations),
-            json.dumps(targets), json.dumps(horizons), "complete"
-        ))
-        db.commit()
+        with get_db() as db:
+            db.execute("""
+                INSERT INTO simulations (id, timestamp, seed_doc, sim_result, recommendations, targets, horizons, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                sim_id, timestamp, seed_doc,
+                json.dumps(sim_result), json.dumps(recommendations),
+                json.dumps(targets), json.dumps(horizons), "complete"
+            ))
+            db.commit()
 
-        simulation_state.update({
-            "status": "complete",
-            "progress": 100,
-            "message": "Simulation complete. Recommendations ready.",
-            "last_run": timestamp,
-            "simulation_id": sim_id
-        })
+        _update_state(
+            status="complete",
+            progress=100,
+            message="Simulation complete. Recommendations ready.",
+            last_run=timestamp,
+            simulation_id=sim_id
+        )
 
     except Exception as e:
-        simulation_state.update({
-            "status": "error",
-            "progress": 0,
-            "message": f"Simulation failed: {str(e)}",
-        })
+        _update_state(status="error", progress=0, message=f"Simulation failed: {str(e)}")
         print(f"[FinFish ERROR] {e}")
-        import traceback; traceback.print_exc()
+        traceback.print_exc()
 
 
 @app.route("/api/status", methods=["GET"])
 def get_status():
-    return jsonify(simulation_state)
+    return jsonify(_read_state())
 
 
 @app.route("/api/simulate", methods=["POST"])
 def start_simulation():
-    global simulation_state
-    if simulation_state["status"] in ["fetching", "compiling", "simulating", "synthesizing"]:
-        return jsonify({"error": "Simulation already running"}), 409
+    with _state_lock:
+        if simulation_state["status"] in ["fetching", "compiling", "simulating", "synthesizing"]:
+            return jsonify({"error": "Simulation already running"}), 409
 
-    data = request.json
-    targets = data.get("targets", ["BTC", "ETH", "AAPL", "NVDA", "SPY"])
-    horizons = data.get("horizons", ["short", "swing", "long"])
-    sim_id = f"sim_{int(time.time())}"
+        data = request.json
+        targets = data.get("targets", ["BTC", "ETH", "AAPL", "NVDA", "SPY"])
+        horizons = data.get("horizons", ["short", "swing", "long"])
+        sim_id = f"sim_{int(time.time())}"
 
-    simulation_state.update({
-        "status": "fetching",
-        "progress": 1,
-        "message": "Initializing...",
-        "started_at": datetime.utcnow().isoformat(),
-        "simulation_id": sim_id
-    })
+        simulation_state.update({
+            "status": "fetching",
+            "progress": 1,
+            "message": "Initializing...",
+            "started_at": datetime.utcnow().isoformat(),
+            "simulation_id": sim_id
+        })
 
     thread = threading.Thread(target=run_full_simulation, args=(targets, horizons, sim_id), daemon=True)
     thread.start()
@@ -136,39 +177,50 @@ def start_simulation():
     return jsonify({"simulation_id": sim_id, "message": "Simulation started"})
 
 
+@app.route("/api/reset", methods=["POST"])
+def reset_simulation():
+    """Force-reset simulation state to idle — useful when a run is stuck."""
+    with _state_lock:
+        simulation_state.update({
+            "status": "idle",
+            "progress": 0,
+            "message": "Reset by user",
+            "started_at": None,
+        })
+    return jsonify({"status": "idle", "message": "Simulation state reset"})
+
+
 @app.route("/api/recommendations", methods=["GET"])
 def get_recommendations():
-    db = get_db()
     limit = request.args.get("limit", 1, type=int)
-    rows = db.execute(
-        "SELECT * FROM simulations WHERE status='complete' ORDER BY timestamp DESC LIMIT ?", (limit,)
-    ).fetchall()
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT * FROM simulations WHERE status='complete' ORDER BY timestamp DESC LIMIT ?", (limit,)
+        ).fetchall()
+
     if not rows:
         return jsonify({"recommendations": [], "message": "No simulations run yet"})
-    
+
     results = []
     for row in rows:
-        # The stored recommendations IS the full Claude synthesis object
-        # (which already contains a recommendations[] array inside it)
-        synthesis = json.loads(row["recommendations"])
-        # Merge with metadata — don't double-nest
+        synthesis_data = json.loads(row["recommendations"])
         entry = {
             "id": row["id"],
             "timestamp": row["timestamp"],
             "targets": json.loads(row["targets"]),
             "horizons": json.loads(row["horizons"]),
         }
-        entry.update(synthesis)  # spreads market_regime, recommendations[], top_picks, etc.
+        entry.update(synthesis_data)
         results.append(entry)
     return jsonify(results[0] if limit == 1 else results)
 
 
 @app.route("/api/history", methods=["GET"])
 def get_history():
-    db = get_db()
-    rows = db.execute(
-        "SELECT id, timestamp, targets, horizons, status FROM simulations ORDER BY timestamp DESC LIMIT 20"
-    ).fetchall()
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT id, timestamp, targets, horizons, status FROM simulations ORDER BY timestamp DESC LIMIT 20"
+        ).fetchall()
     return jsonify([dict(r) for r in rows])
 
 
@@ -192,12 +244,12 @@ def get_seed(sim_id):
 @app.route("/api/roi-data", methods=["GET"])
 def get_roi_data():
     """Returns current prices + recommendation confidence for ROI calculator"""
-    db = get_db()
-    row = db.execute(
-        "SELECT recommendations, targets FROM simulations WHERE status='complete' ORDER BY timestamp DESC LIMIT 1"
-    ).fetchone()
-    
     rec_data = {}
+    with get_db() as db:
+        row = db.execute(
+            "SELECT recommendations, targets FROM simulations WHERE status='complete' ORDER BY timestamp DESC LIMIT 1"
+        ).fetchone()
+
     if row:
         try:
             recs = json.loads(row["recommendations"])
@@ -208,11 +260,12 @@ def get_roi_data():
                     "horizons": r.get("horizons", {}),
                     "simulation_insights": r.get("simulation_insights", {}),
                 }
-        except: pass
+        except Exception as e:
+            print(f"[ROI] Error parsing recommendations: {e}")
 
     tickers = request.args.get("tickers", "BTC,ETH,SOL,AAPL,NVDA,SPY").split(",")
     prices = pipeline.fetch_price_snapshot(tickers)
-    
+
     return jsonify({"prices": prices, "recommendations": rec_data})
 
 

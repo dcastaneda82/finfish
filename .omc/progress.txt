@@ -1,0 +1,29 @@
+## FinFish Backend Refactoring — Progress Log
+
+### Session: 2026-04-06
+All 7 stories completed in a single iteration.
+
+### Files Changed
+- backend/db.py — added @contextmanager + check_same_thread=False; init_db now closes its connection
+- backend/server.py — added _state_lock (threading.Lock), _update_state/_read_state helpers,
+  all get_db() calls converted to `with get_db() as db:`, bare except fixed in get_roi_data,
+  removed unused sqlite3 import, renamed synthesis instance to synthesis_engine
+- backend/data_pipeline.py — added _cache_lock (threading.Lock), fetch_all() parallelized with
+  ThreadPoolExecutor(max_workers=4), bare excepts fixed in _do_macro/_do_news/_do_price_snapshot,
+  fp()/ff() nested helpers extracted as @staticmethod _fp/_ff
+- backend/synthesis_engine.py — switched from raw requests to anthropic SDK, CLAUDE_MODEL now
+  reads from CLAUDE_MODEL env var (default: claude-sonnet-4-6), markdown stripping removed,
+  datetime import moved to top of file
+- backend/mirofish_client.py — import os moved to top, PROGRESS_SIMULATION_WEIGHT=0.35 constant,
+  run_simulation() split into _create_simulation/_start_simulation/_poll_until_complete/_fetch_results,
+  bare except: continue replaced with logged exceptions
+- backend/requirements.txt — added anthropic>=0.40.0
+
+### Learnings
+- db.py pattern: `with get_db() as db:` — the context manager closes on exit, works for both
+  read-only queries and write+commit flows
+- data_pipeline.py caches are module-level; the _cache_lock double-check (read under lock, write under lock)
+  prevents stampede without holding the lock during the expensive network call
+- synthesis_engine.py: anthropic SDK response is response.content[0].text — no markdown fences,
+  no need for stripping logic
+- mirofish_client.py progress calculation: PROGRESS_BASE=40, band is 40-75, PROGRESS_SIMULATION_WEIGHT=0.35

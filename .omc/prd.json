@@ -1,0 +1,83 @@
+{
+  "title": "FinFish Backend Refactoring — High & Medium Priority Fixes",
+  "stories": [
+    {
+      "id": "US-001",
+      "title": "Add threading.Lock to simulation_state in server.py",
+      "passes": true,
+      "acceptanceCriteria": [
+        "A threading.Lock instance is created alongside simulation_state in server.py",
+        "All reads of simulation_state in Flask handlers use the lock (with lock: block)",
+        "All writes to simulation_state in run_full_simulation and start_simulation use the lock",
+        "No bare dict.update() calls on simulation_state outside of a lock context"
+      ]
+    },
+    {
+      "id": "US-002",
+      "title": "Fix get_db() connection leaks — use context managers",
+      "passes": true,
+      "acceptanceCriteria": [
+        "db.py provides a context manager (get_db_conn or contextlib.contextmanager) that closes the connection on exit",
+        "All 4 call sites in server.py (run_full_simulation, get_recommendations, get_history, get_roi_data) use 'with get_db() as db:' or equivalent",
+        "init_db() in db.py closes its own connection",
+        "No sqlite3 connection is left open after a request/function completes"
+      ]
+    },
+    {
+      "id": "US-003",
+      "title": "Parallelize fetch_all() with ThreadPoolExecutor in data_pipeline.py",
+      "passes": true,
+      "acceptanceCriteria": [
+        "fetch_all() uses concurrent.futures.ThreadPoolExecutor to run fetch_price_history, fetch_macro_indicators, fetch_fear_greed, fetch_news concurrently",
+        "All 4 results are collected before returning the combined dict",
+        "The function still returns the same dict structure: {fetched_at, targets, prices, macro, fear_greed, news}",
+        "No sequential time.sleep or blocking calls between the 4 fetches"
+      ]
+    },
+    {
+      "id": "US-004",
+      "title": "Fix thread-unsafe _cache dict in data_pipeline.py",
+      "passes": true,
+      "acceptanceCriteria": [
+        "A threading.Lock (e.g. _cache_lock) is defined at module level alongside _cache",
+        "_cached() acquires _cache_lock before reading and writing _cache",
+        "The lock is released after the write (use with _cache_lock: pattern)"
+      ]
+    },
+    {
+      "id": "US-005",
+      "title": "Switch synthesis_engine.py to anthropic SDK and make model configurable",
+      "passes": true,
+      "acceptanceCriteria": [
+        "synthesis_engine.py imports and uses the anthropic SDK (import anthropic) instead of raw requests",
+        "CLAUDE_MODEL is read from os.environ.get('CLAUDE_MODEL', 'claude-sonnet-4-6') — not hardcoded",
+        "The synthesize() method uses client.messages.create() from the SDK",
+        "Manual Authorization/anthropic-version headers are removed (SDK handles them)",
+        "The fragile markdown fence stripping block (lines 146-151) is removed; SDK returns clean text content"
+      ]
+    },
+    {
+      "id": "US-006",
+      "title": "Split run_simulation() in mirofish_client.py into sub-methods",
+      "passes": true,
+      "acceptanceCriteria": [
+        "run_simulation() delegates to _create_simulation(), _start_simulation(), _poll_until_complete(), _fetch_results()",
+        "Each sub-method has a single responsibility and is under 50 lines",
+        "run_simulation() itself is under 30 lines (orchestration only)",
+        "Magic number 0.35 is extracted to a named constant (e.g. PROGRESS_SIMULATION_WEIGHT = 0.35)",
+        "import os moved to top of file (not inside __init__)"
+      ]
+    },
+    {
+      "id": "US-007",
+      "title": "Fix bare except blocks in server.py and data_pipeline.py",
+      "passes": true,
+      "acceptanceCriteria": [
+        "server.py line 211: bare 'except: pass' replaced with 'except Exception as e: print(f\"[ROI] Error: {e}\")'",
+        "data_pipeline.py _do_macro: bare 'except:' replaced with 'except Exception as e: macro[name] = {\"value\": None}'",
+        "data_pipeline.py _do_news: bare 'except:' replaced with 'except Exception as e: pass' with a logging print",
+        "No bare except: clauses remain in any backend file"
+      ]
+    }
+  ]
+}

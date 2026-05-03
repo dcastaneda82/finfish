@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "lastScanned": 1777754325616,
+  "projectRoot": "C:\\Users\\dnony\\Projetcs\\finfish\\finfish",
+  "techStack": {
+    "languages": [],
+    "frameworks": [],
+    "packageManager": null,
+    "runtime": null
+  },
+  "build": {
+    "buildCommand": null,
+    "testCommand": null,
+    "lintCommand": null,
+    "devCommand": null,
+    "scripts": {}
+  },
+  "conventions": {
+    "namingStyle": null,
+    "importStyle": null,
+    "testPattern": null,
+    "fileOrganization": null
+  },
+  "structure": {
+    "isMonorepo": false,
+    "workspaces": [],
+    "mainDirectories": [],
+    "gitBranches": null
+  },
+  "customNotes": [],
+  "directoryMap": {
+    "backend": {
+      "path": "backend",
+      "purpose": null,
+      "fileCount": 8,
+      "lastAccessed": 1777754325552,
+      "keyFiles": [
+        "data_pipeline.py",
+        "db.py",
+        "kronos_client.py",
+        "mirofish_client.py",
+        "requirements.txt"
+      ]
+    },
+    "data": {
+      "path": "data",
+      "purpose": "Data files",
+      "fileCount": 1,
+      "lastAccessed": 1777754325554,
+      "keyFiles": [
+        "finfish.db"
+      ]
+    },
+    "frontend": {
+      "path": "frontend",
+      "purpose": null,
+      "fileCount": 4,
+      "lastAccessed": 1777754325555,
+      "keyFiles": [
+        "index.html",
+        "package-lock.json",
+        "package.json",
+        "vite.config.js"
+      ]
+    },
+    "simulations": {
+      "path": "simulations",
+      "purpose": null,
+      "fileCount": 29,
+      "lastAccessed": 1777754325557,
+      "keyFiles": [
+        "sim_1774643421_seed.md",
+        "sim_1774679942_seed.md",
+        "sim_1774682193_seed.md",
+        "sim_1774720462_seed.md",
+        "sim_1774722948_seed.md"
+      ]
+    },
+    "state": {
+      "path": "state",
+      "purpose": null,
+      "fileCount": 1,
+      "lastAccessed": 1777754325558,
+      "keyFiles": [
+        "cancel-signal-state.json"
+      ]
+    },
+    "frontend\\node_modules": {
+      "path": "frontend\\node_modules",
+      "purpose": "Dependencies",
+      "fileCount": 1,
+      "lastAccessed": 1777754325561,
+      "keyFiles": []
+    },
+    "frontend\\src": {
+      "path": "frontend\\src",
+      "purpose": "Source code",
+      "fileCount": 2,
+      "lastAccessed": 1777754325563,
+      "keyFiles": [
+        "App.jsx",
+        "main.jsx"
+      ]
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "backend\\synthesis_engine.py",
+      "accessCount": 23,
+      "lastAccessed": 1777777912901,
+      "type": "file"
+    },
+    {
+      "path": "backend\\data_pipeline.py",
+      "accessCount": 18,
+      "lastAccessed": 1777777912271,
+      "type": "file"
+    },
+    {
+      "path": "backend\\server.py",
+      "accessCount": 12,
+      "lastAccessed": 1777777783698,
+      "type": "file"
+    },
+    {
+      "path": "backend\\mirofish_client.py",
+      "accessCount": 8,
+      "lastAccessed": 1777777673699,
+      "type": "file"
+    },
+    {
+      "path": "frontend\\src\\App.jsx",
+      "accessCount": 7,
+      "lastAccessed": 1777777796225,
+      "type": "file"
+    },
+    {
+      "path": "backend\\requirements.txt",
+      "accessCount": 6,
+      "lastAccessed": 1777777685735,
+      "type": "file"
+    },
+    {
+      "path": "Launch-FinFish.ps1",
+      "accessCount": 4,
+      "lastAccessed": 1777767000987,
+      "type": "file"
+    },
+    {
+      "path": ".env",
+      "accessCount": 3,
+      "lastAccessed": 1777762098525,
+      "type": "file"
+    },
+    {
+      "path": "backend\\kronos_client.py",
+      "accessCount": 3,
+      "lastAccessed": 1777777674638,
+      "type": "file"
+    },
+    {
+      "path": "",
+      "accessCount": 3,
+      "lastAccessed": 1777777790798,
+      "type": "directory"
+    },
+    {
+      "path": "backend\\db.py",
+      "accessCount": 2,
+      "lastAccessed": 1777777674947,
+      "type": "file"
+    },
+    {
+      "path": "README.md",
+      "accessCount": 2,
+      "lastAccessed": 1777777695520,
+      "type": "file"
+    },
+    {
+      "path": "frontend\\vite.config.js",
+      "accessCount": 1,
+      "lastAccessed": 1777759723646,
+      "type": "file"
+    },
+    {
+      "path": "env.example",
+      "accessCount": 1,
+      "lastAccessed": 1777760408528,
+      "type": "file"
+    },
+    {
+      "path": "START FINFISH.bat",
+      "accessCount": 1,
+      "lastAccessed": 1777765819805,
+      "type": "file"
+    },
+    {
+      "path": "backend\\.env",
+      "accessCount": 1,
+      "lastAccessed": 1777777795624,
+      "type": "file"
+    }
+  ],
+  "userDirectives": []
+}

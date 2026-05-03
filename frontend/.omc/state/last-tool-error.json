@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input_preview": "{\"command\":\"pwd && rtk ls -la venv/Scripts/python.exe 2>&1\",\"description\":\"Check venv path\"}",
+  "error": "Exit code 2\n/c/Users/dnony/Projetcs/finfish/finfish/frontend\n/usr/bin/ls: cannot access 'venv/Scripts/python.exe': No such file or directory",
+  "timestamp": "2026-05-03T00:17:15.937Z",
+  "retry_count": 1
+}

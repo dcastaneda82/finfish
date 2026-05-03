@@ -6,24 +6,25 @@ actionable trade recommendations with confidence scores.
 
 import json
 import os
-import requests
+from datetime import datetime
 from typing import Dict, Any, List
 
+import anthropic
 
-CLAUDE_API_URL = "https://api.anthropic.com/v1/messages"
-CLAUDE_MODEL = "claude-sonnet-4-20250514"
+
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-6")
 
 SYNTHESIS_SYSTEM_PROMPT = """You are FinFish's elite market synthesis engine. You receive:
 1. Raw output from a MiroFish multi-agent swarm simulation of a digital market world
 2. Real-time market data (prices, RSI, volatility, macro indicators)
 3. Current news and sentiment data
 
-Your job is to synthesize this into high-quality trade recommendations.
+Your job is to synthesize all three layers into high-quality trade recommendations.
 
 CRITICAL OUTPUT RULES:
 - Respond ONLY with valid JSON. No markdown, no preamble, no backticks.
 - Be analytically rigorous. Cite specific simulation behaviors and data points.
-- Confidence scores must reflect genuine uncertainty — never output 90%+ unless extraordinarily clear.
+- Confidence scores must reflect genuine uncertainty - never output 90%+ unless extraordinarily clear.
 - Mark everything as FOR RESEARCH PURPOSES ONLY.
 
 OUTPUT JSON STRUCTURE:
@@ -51,7 +52,7 @@ OUTPUT JSON STRUCTURE:
           "label": "1-7 days",
           "bias": "bullish | bearish | neutral",
           "confidence": 0-100,
-          "rationale": "specific reasoning from simulation + data",
+          "rationale": "specific reasoning",
           "entry_zone": "price or price range",
           "target": "price target",
           "stop_loss": "risk management level",
@@ -101,6 +102,9 @@ OUTPUT JSON STRUCTURE:
 
 class SynthesisEngine:
 
+    def __init__(self):
+        self._client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
+
     def synthesize(
         self,
         sim_result: Dict[str, Any],
@@ -109,45 +113,34 @@ class SynthesisEngine:
         horizons: List[str]
     ) -> Dict[str, Any]:
         """Send simulation + market data to Claude for synthesis"""
-
         prompt = self._build_prompt(sim_result, world_data, targets, horizons)
+        raw_text = ""
 
         try:
-            print(f"[Synthesis] Calling Claude API...")
-            response = requests.post(
-                CLAUDE_API_URL,
-                headers={
-                    "Content-Type": "application/json",
-                    "anthropic-version": "2023-06-01",
-                    "x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
-                },
-                json={
-                    "model": CLAUDE_MODEL,
-                    "max_tokens": 4000,
-                    "system": SYNTHESIS_SYSTEM_PROMPT,
-                    "messages": [{"role": "user", "content": prompt}]
-                },
-                timeout=120
+            print("[Synthesis] Calling Claude API...")
+            response = self._client.messages.create(
+                model=CLAUDE_MODEL,
+                max_tokens=4000,
+                system=SYNTHESIS_SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": prompt}]
             )
 
-            print(f"[Synthesis] Claude API status: {response.status_code}")
-            if response.status_code != 200:
-                print(f"[Synthesis] Claude API error body: {response.text[:800]}")
-                return self._fallback_recommendations(world_data, targets)
+            # Handle both proper SDK response and raw SSE stream (from proxies)
+            if isinstance(response, str):
+                raw_text = self._parse_sse(response)
+            else:
+                raw_text = response.content[0].text
 
-            data = response.json()
-            raw_text = ""
-            for block in data.get("content", []):
-                if block.get("type") == "text":
-                    raw_text += block["text"]
-
-            # Parse JSON
             clean = raw_text.strip()
+            # Strip markdown code fences Claude sometimes wraps JSON in
             if clean.startswith("```"):
-                clean = clean.split("```")[1]
-                if clean.startswith("json"):
-                    clean = clean[4:]
-            clean = clean.strip().rstrip("```").strip()
+                lines = clean.splitlines()
+                # Drop opening fence (```json or ```) and closing fence
+                start = 1
+                end = len(lines)
+                if lines[-1].strip() == "```":
+                    end = len(lines) - 1
+                clean = "\n".join(lines[start:end]).strip()
 
             recommendations = json.loads(clean)
             recommendations["synthesis_source"] = "claude"
@@ -156,18 +149,45 @@ class SynthesisEngine:
 
         except json.JSONDecodeError as e:
             print(f"[Synthesis] JSON parse error: {e}")
-            print(f"[Synthesis] Raw: {raw_text[:500]}")
+            print(f"[Synthesis] Raw (first 800 chars): {raw_text[:800]}")
             return self._fallback_recommendations(world_data, targets)
         except Exception as e:
             print(f"[Synthesis] Error: {e}")
             return self._fallback_recommendations(world_data, targets)
 
+    @staticmethod
+    def _parse_sse(sse_text: str) -> str:
+        """Parse a raw SSE stream string into concatenated text content."""
+        import json
+        chunks = []
+        lines = sse_text.strip().split("\n")
+        for i, line in enumerate(lines):
+            line = line.strip()
+            if line.startswith("data: "):
+                payload = line[6:]
+                if payload == "[DONE]":
+                    continue
+                try:
+                    data = json.loads(payload)
+                    # content_block_start may have initial text
+                    if data.get("type") == "content_block_start":
+                        cb = data.get("content_block", {})
+                        if cb.get("type") == "text" and cb.get("text"):
+                            chunks.append(cb["text"])
+                    # content_block_delta has incremental text
+                    if data.get("type") == "content_block_delta":
+                        delta = data.get("delta", {})
+                        if delta.get("type") in ("text", "text_delta"):
+                            chunks.append(delta.get("text", ""))
+                except json.JSONDecodeError:
+                    pass
+        return "".join(chunks)
+
     def _build_prompt(self, sim_result, world_data, targets, horizons) -> str:
         prices = world_data.get("prices", {})
-        macro = world_data.get("macro", {})
-        fg = world_data.get("fear_greed", {})
+        macro  = world_data.get("macro",  {})
+        fg     = world_data.get("fear_greed", {})
 
-        # Build concise market snapshot
         market_snapshot = []
         for sym in targets:
             d = prices.get(sym, {})
@@ -184,7 +204,6 @@ class SynthesisEngine:
             if v.get("value"):
                 macro_snapshot.append(f"{k}: {v['value']} ({v.get('change_pct_1d', 0):+.2f}% today)")
 
-        # Summarize news (top 10 headlines)
         news_headlines = []
         for source, articles in world_data.get("news", {}).items():
             for a in articles[:2]:
@@ -195,7 +214,7 @@ class SynthesisEngine:
         sim_source = sim_result.get("source", "unknown")
         sim_note = ""
         if sim_source == "mock":
-            sim_note = "\n⚠️ NOTE: MiroFish not connected — base synthesis on market data and macro analysis alone."
+            sim_note = "\nNOTE: MiroFish not connected - base synthesis on market data and macro analysis alone."
 
         return f"""
 ## MIROFISH SIMULATION RESULTS
@@ -203,6 +222,8 @@ Source: {sim_source}{sim_note}
 Simulation ID: {sim_result.get('simulation_id', 'N/A')}
 
 {json.dumps(sim_result.get('agent_behaviors', sim_result.get('raw', {})), indent=2)[:3000]}
+
+---
 
 ## MARKET DATA SNAPSHOT
 Targets: {', '.join(targets)}
@@ -215,7 +236,7 @@ Horizons requested: {', '.join(horizons)}
 {chr(10).join(macro_snapshot)}
 
 ### Fear & Greed Index:
-Current: {fg.get('current_value', 'N/A')}/100 — {fg.get('current_label', 'N/A')}
+Current: {fg.get('current_value', 'N/A')}/100 - {fg.get('current_label', 'N/A')}
 7-Day Average: {fg.get('week_average', 'N/A')}
 Trend: {fg.get('trend', 'N/A')}
 
@@ -229,12 +250,11 @@ Return ONLY valid JSON matching the specified structure.
 
     def _fallback_recommendations(self, world_data, targets) -> Dict[str, Any]:
         """Minimal fallback if Claude synthesis fails"""
-        from datetime import datetime
         return {
             "generated_at": datetime.utcnow().isoformat(),
             "disclaimer": "For research purposes only. Not financial advice.",
             "synthesis_source": "fallback",
-            "error": "Full synthesis unavailable — check API connection",
+            "error": "Full synthesis unavailable - check API connection",
             "market_regime": {"label": "unknown", "confidence": 0, "key_drivers": []},
             "macro_outlook": {"summary": "Data fetched but synthesis failed.", "key_risks": [], "tailwinds": []},
             "recommendations": [
@@ -255,5 +275,5 @@ Return ONLY valid JSON matching the specified structure.
             ],
             "top_picks": {},
             "watch_list": [],
-            "avoid_list": []
+            "avoid_list": [],
         }

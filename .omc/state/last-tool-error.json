@@ -1,0 +1,7 @@
+{
+  "tool_name": "Read",
+  "tool_input_preview": "{\"file_path\":\"\\\\tmp\\\\server.log\"}",
+  "error": "File does not exist. Note: your current working directory is C:\\Users\\dnony\\Projetcs\\finfish\\finfish.",
+  "timestamp": "2026-05-03T00:59:52.226Z",
+  "retry_count": 1
+}
